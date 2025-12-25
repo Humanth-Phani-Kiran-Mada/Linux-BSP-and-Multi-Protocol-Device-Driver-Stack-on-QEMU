@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * device-tree/bsp-overlay.dts
+ *
+ * Device Tree Overlay — loaded at runtime via configfs
+ *
+ * Usage inside target:
+ *   mkdir /sys/kernel/config/device-tree/overlays/bsp
+ *   cat bsp-overlay.dtbo > /sys/kernel/config/device-tree/overlays/bsp/dtbo
+ *   echo 1 > /sys/kernel/config/device-tree/overlays/bsp/status
+ */
+
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+
+&i2c0 {
+	/* Add a second I2C sensor at runtime */
+	tmp102: tmp102@48 {
+		compatible = "ti,tmp102";
+		reg = <0x48>;
+		interrupt-parent = <&gpio0>;
+		interrupts = <5 IRQ_TYPE_EDGE_FALLING>;
+		status = "okay";
+	};
+};
+
+&spi0 {
+	/* Second SPI device (e.g., ADC) added via overlay */
+	adc: adc@1 {
+		compatible = "microchip,mcp3204-spi";
+		reg = <1>;
+		spi-max-frequency = <1000000>;
+		status = "okay";
+	};
+};

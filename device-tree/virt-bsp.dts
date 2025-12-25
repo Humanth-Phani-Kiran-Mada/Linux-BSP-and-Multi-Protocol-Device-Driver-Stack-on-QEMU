@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Custom Device Tree for QEMU ARM64 virt board
+ * BSP Driver Stack — I2C + SPI + UART + USB nodes
+ *
+ * Compile:
+ *   dtc -I dts -O dtb -o virt-bsp.dtb virt-bsp.dts
+ *
+ * Or using kernel's DT compiler (recommended):
+ *   make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- dtbs
+ *
+ * Load overlay via configfs:
+ *   mkdir /sys/kernel/config/device-tree/overlays/bsp
+ *   cat bsp-overlay.dtbo > /sys/kernel/config/device-tree/overlays/bsp/dtbo
+ *
+ * Verify nodes:
+ *   ls /sys/firmware/devicetree/base/
+ *   cat /proc/device-tree/i2c@9000000/bme280@76/compatible
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/clock/qcom,gcc-msm8994.h>
+
+/ {
+    model = "QEMU ARM64 virt BSP Board";
+    compatible = "linux,dummy-virt";
+    #address-cells = <2>;
+    #size-cells = <2>;
+    interrupt-parent = <&gic>;
+
+    /* --------------------------------------------------------
+     * CPU topology
+     * -------------------------------------------------------- */
+    cpus {
+        #address-cells = <1>;
+        #size-cells    = <0>;
+
+        cpu@0 {
+            device_type = "cpu";
+            compatible  = "arm,cortex-a57";
+            reg         = <0>;
+            enable-method = "psci";
+        };
+
+        cpu@1 {
+            device_type = "cpu";
+            compatible  = "arm,cortex-a57";
+            reg         = <1>;
+            enable-method = "psci";
+        };
+
+        cpu@2 {
+            device_type = "cpu";
+            compatible  = "arm,cortex-a57";
+            reg         = <2>;
+            enable-method = "psci";
+        };
+
+        cpu@3 {
+            device_type = "cpu";
+            compatible  = "arm,cortex-a57";
+            reg         = <3>;
+            enable-method = "psci";
+        };
+    };
+
+    /* --------------------------------------------------------
+     * PSCI (Power State Coordination Interface)
+     * -------------------------------------------------------- */
+    psci {
+        compatible      = "arm,psci-0.2";
+        method          = "hvc";
+        cpu_suspend     = <0xc4000001>;
+        cpu_off         = <0x84000002>;
+        cpu_on          = <0xc4000003>;
+        system_off      = <0x84000008>;
+        system_reset    = <0x84000009>;
+    };
+
+    /* --------------------------------------------------------
+     * Memory map
+     * -------------------------------------------------------- */
+    memory@40000000 {
+        device_type = "memory";
+        reg = <0x00 0x40000000 0x00 0x40000000>; /* 1 GiB */
+    };
+
+    /* --------------------------------------------------------
+     * Clocks
+     * -------------------------------------------------------- */
+    clk24mhz: apb-pclk {
+        compatible      = "fixed-clock";
+        #clock-cells    = <0>;
+        clock-frequency = <24000000>;
+        clock-output-names = "clk24mhz";
+    };
+
+    clk48mhz: usb-ref-clk {
+        compatible      = "fixed-clock";
+        #clock-cells    = <0>;
+        clock-frequency = <48000000>;
+        clock-output-names = "clk48mhz";
+    };
+
+    /* --------------------------------------------------------
+     * GIC Interrupt Controller
+     * -------------------------------------------------------- */
+    gic: intc@8000000 {
+        compatible      = "arm,cortex-a15-gic";
+        #interrupt-cells = <3>;
+        interrupt-controller;
+        reg = <0x0 0x08000000 0x0 0x10000>,
+              <0x0 0x08010000 0x0 0x10000>;
+    };
+
+    /* --------------------------------------------------------
+     * Timer
+     * -------------------------------------------------------- */
+    timer {
+        compatible = "arm,armv8-timer";
+        interrupts =
+            <GIC_PPI 13 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
+            <GIC_PPI 14 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
+            <GIC_PPI 11 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
+            <GIC_PPI 10 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>;
+        always-on;
+    };
+
+    /* --------------------------------------------------------
+     * Pin Control (virtual — minimal for QEMU)
+     * -------------------------------------------------------- */
+    pinctrl0: pinctrl@0 {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells    = <1>;
+        ranges;
+
+        i2c_pins: i2c-pins {
+            pins   = "GPIO0", "GPIO1";
+            function = "i2c";
+        };
+
+        spi_pins: spi-pins {
+            pins   = "GPIO2", "GPIO3", "GPIO4", "GPIO5";
+            function = "spi";
+        };
+
+        uart_pins: uart-pins {
+            pins   = "GPIO6", "GPIO7", "GPIO8", "GPIO9";
+            function = "uart";
+        };
+    };
+
+    /* --------------------------------------------------------
+     * I2C Controller
+     * Maps BME280 environmental sensor at address 0x76
+     * -------------------------------------------------------- */
+    i2c0: i2c@9000000 {
+        compatible      = "arm,versatile-i2c";
+        #address-cells  = <1>;
+        #size-cells     = <0>;
+        reg             = <0x0 0x09000000 0x0 0x1000>;
+        interrupts      = <GIC_SPI 32 IRQ_TYPE_LEVEL_HIGH>;
+        clocks          = <&clk24mhz>;
+        clock-frequency = <400000>;  /* 400 kHz Fast-mode */
+        pinctrl-names   = "default";
+        pinctrl-0       = <&i2c_pins>;
+        status          = "okay";
+
+        /* BME280 Sensor (Temperature / Pressure / Humidity) */
+        bme280: bme280@76 {
+            compatible      = "bosch,bme280-sim";
+            reg             = <0x76>;
+            interrupts      = <GIC_SPI 33 IRQ_TYPE_LEVEL_HIGH>;
+            vddio-supply    = <&vdd_3v3>;
+            status          = "okay";
+
+            /*
+             * Calibration data stored in sensor NVM.
+             * Driver reads these via I2C on probe.
+             */
+        };
+
+        /* Optional: second BME280 at 0x77 (SDO pulled high) */
+        bme280_1: bme280@77 {
+            compatible  = "bosch,bme280-sim";
+            reg         = <0x77>;
+            status      = "disabled";
+        };
+    };
+
+    /* --------------------------------------------------------
+     * SPI Controller
+     * Maps W25Q32 NOR flash at chip select 0
+     * -------------------------------------------------------- */
+    spi0: spi@a000000 {
+        compatible      = "arm,pl022", "arm,primecell";
+        #address-cells  = <1>;
+        #size-cells     = <0>;
+        reg             = <0x0 0x0a000000 0x0 0x1000>;
+        interrupts      = <GIC_SPI 34 IRQ_TYPE_LEVEL_HIGH>;
+        clocks          = <&clk24mhz>, <&clk24mhz>;
+        clock-names     = "sspclk", "apb_pclk";
+        num-cs          = <2>;
+        pinctrl-names   = "default";
+        pinctrl-0       = <&spi_pins>;
+        status          = "okay";
+
+        /* W25Q32 NOR Flash at CS0 */
+        w25q32: flash@0 {
+            compatible       = "winbond,w25q32-sim";
+            reg              = <0>;
+            spi-max-frequency = <50000000>; /* 50 MHz */
+            spi-cpol;
+            spi-cpha;
+            status           = "okay";
+
+            partitions {
+                compatible = "fixed-partitions";
+                #address-cells = <1>;
+                #size-cells    = <1>;
+
+                bootloader@0 {
+                    label = "bootloader";
+                    reg   = <0x00000000 0x00040000>; /* 256 KB */
+                    read-only;
+                };
+
+                kernel@40000 {
+                    label = "kernel";
+                    reg   = <0x00040000 0x00200000>; /* 2 MB */
+                };
+
+                rootfs@240000 {
+                    label = "rootfs";
+                    reg   = <0x00240000 0x001C0000>; /* rest */
+                };
+            };
+        };
+    };
+
+    /* --------------------------------------------------------
+     * UART (PL011 AMBA)
+     * Primary console at 0x9000000 (standard QEMU virt mapping)
+     * Custom UART at 0xb000000 for driver testing
+     * -------------------------------------------------------- */
+    uart0: uart@9000000 {
+        compatible      = "arm,pl011", "arm,primecell";
+        reg             = <0x0 0x09000000 0x0 0x1000>;
+        interrupts      = <GIC_SPI 1 IRQ_TYPE_LEVEL_HIGH>;
+        clocks          = <&clk24mhz>, <&clk24mhz>;
+        clock-names     = "uartclk", "apb_pclk";
+        pinctrl-names   = "default";
+        pinctrl-0       = <&uart_pins>;
+        /* Hardware flow control */
+        cts-override;
+        status          = "okay";
+    };
+
+    uart1: uart@b000000 {
+        compatible      = "arm,pl011-sim", "arm,primecell";
+        reg             = <0x0 0x0b000000 0x0 0x1000>;
+        interrupts      = <GIC_SPI 35 IRQ_TYPE_LEVEL_HIGH>;
+        clocks          = <&clk24mhz>, <&clk24mhz>;
+        clock-names     = "uartclk", "apb_pclk";
+        pinctrl-names   = "default";
+        pinctrl-0       = <&uart_pins>;
+        status          = "okay";
+    };
+
+    /* --------------------------------------------------------
+     * USB Device Controller (DWC2 in device mode)
+     * -------------------------------------------------------- */
+    usb0: usb@c000000 {
+        compatible      = "snps,dwc2";
+        reg             = <0x0 0x0c000000 0x0 0x10000>;
+        interrupts      = <GIC_SPI 36 IRQ_TYPE_LEVEL_HIGH>;
+        clocks          = <&clk48mhz>;
+        clock-names     = "otg";
+        dr_mode         = "peripheral";  /* gadget mode */
+        g-np-tx-fifo-size = <16>;
+        g-rx-fifo-size    = <275>;
+        g-tx-fifo-size    = <256 256>;
+        phys            = <&usbphy0>;
+        phy-names       = "usb2-phy";
+        status          = "okay";
+    };
+
+    usbphy0: phy@d000000 {
+        compatible = "usb-nop-xceiv";
+        reg        = <0x0 0x0d000000 0x0 0x100>;
+        #phy-cells = <0>;
+    };
+
+    /* --------------------------------------------------------
+     * Power regulators (virtual — for driver pm_runtime)
+     * -------------------------------------------------------- */
+    vdd_3v3: regulator-3v3 {
+        compatible      = "regulator-fixed";
+        regulator-name  = "vdd-3v3";
+        regulator-min-microvolt = <3300000>;
+        regulator-max-microvolt = <3300000>;
+        regulator-always-on;
+    };
+
+    vdd_1v8: regulator-1v8 {
+        compatible      = "regulator-fixed";
+        regulator-name  = "vdd-1v8";
+        regulator-min-microvolt = <1800000>;
+        regulator-max-microvolt = <1800000>;
+        regulator-always-on;
+    };
+
+    /* --------------------------------------------------------
+     * Chosen node — kernel boot parameters
+     * -------------------------------------------------------- */
+    chosen {
+        stdout-path   = "uart0:115200n8";
+        bootargs      = "console=ttyAMA0,115200 root=/dev/vda rw
+                         earlycon=pl011,mmio32,0x9000000
+                         loglevel=8
+                         kasan.fault=panic";
+    };
+};
+
+/*
+ * Device Tree Overlay for BSP drivers
+ * (/fragment syntax for configfs overlay loading)
+ *
+ * Save as bsp-overlay.dts, compile to bsp-overlay.dtbo:
+ *   dtc -I dts -O dtb -@ -o bsp-overlay.dtbo bsp-overlay.dts
+ */
+
+/* --- Overlay fragment below (save separately as bsp-overlay.dts) --- */
+/*
+/dts-v1/;
+/plugin/;
+
+&i2c0 {
+    bme280_overlay: bme280@76 {
+        compatible = "bosch,bme280-sim";
+        reg = <0x76>;
+        status = "okay";
+    };
+};
+
+&spi0 {
+    w25q32_overlay: flash@0 {
+        compatible = "winbond,w25q32-sim";
+        reg = <0>;
+        spi-max-frequency = <50000000>;
+        status = "okay";
+    };
+};
+*/

@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * device-tree/qemu-arm64-bsp.dts
+ *
+ * Custom Device Tree for Linux BSP Driver Stack
+ * Target: QEMU ARM64 virt machine
+ *
+ * Adds nodes for:
+ *   - BME280 I2C environmental sensor
+ *   - W25Q32 SPI NOR flash
+ *   - PL011 UART controller
+ *   - USB device controller (DWC3/XHCI)
+ */
+
+/dts-v1/;
+
+/* Include QEMU virt base DTS from kernel source */
+#include "qemu-arm64-base.dtsi"
+
+/ {
+	model = "QEMU ARM64 BSP Development Board";
+	compatible = "linux-bsp,qemu-arm64", "qemu,virt";
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		bootargs = "console=ttyAMA0,115200 earlycon=pl011,0x9000000 \
+		            root=/dev/vda rw loglevel=8";
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x00 0x40000000 0x00 0x40000000>; /* 1 GiB */
+	};
+
+	/* ----------------------------------------------------------------
+	 * Aliases
+	 * ---------------------------------------------------------------- */
+	aliases {
+		serial0   = &uart0;
+		i2c0      = &i2c0;
+		spi0      = &spi0;
+		mmc0      = &sdhci0;
+	};
+
+	/* ----------------------------------------------------------------
+	 * Clock sources
+	 * ---------------------------------------------------------------- */
+	clk24mhz: clk24mhz {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <24000000>;
+		clock-output-names = "clk24mhz";
+	};
+
+	clk48mhz: clk48mhz {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <48000000>;
+		clock-output-names = "clk48mhz";
+	};
+
+	/* ----------------------------------------------------------------
+	 * I2C Bus 0 — simulated ARM primecell I2C
+	 * Used for BME280 environmental sensor
+	 * ---------------------------------------------------------------- */
+	i2c0: i2c@9040000 {
+		compatible = "arm,versatile-i2c";
+		reg = <0x00 0x9040000 0x00 0x1000>;
+		interrupts = <GIC_SPI 32 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&clk24mhz>;
+		clock-names = "apb_pclk";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "okay";
+
+		/* BME280 environmental sensor at I2C address 0x76 */
+		bme280: bme280@76 {
+			compatible = "bosch,bme280";
+			reg = <0x76>;
+			interrupt-parent = <&gpio0>;
+			interrupts = <4 IRQ_TYPE_EDGE_RISING>;
+			status = "okay";
+
+			/* Oversampling settings */
+			bosch,osrs-temp = <2>;   /* x2 oversampling */
+			bosch,osrs-press = <5>;  /* x16 oversampling */
+			bosch,osrs-hum = <1>;    /* x1 oversampling */
+			bosch,filter = <4>;      /* IIR filter x16 */
+			bosch,standby-duration = <5>; /* 1000ms */
+		};
+	};
+
+	/* ----------------------------------------------------------------
+	 * SPI Bus 0 — PL022 SPI controller
+	 * Used for W25Q32 NOR flash
+	 * ---------------------------------------------------------------- */
+	spi0: spi@9050000 {
+		compatible = "arm,pl022", "arm,primecell";
+		reg = <0x00 0x9050000 0x00 0x1000>;
+		interrupts = <GIC_SPI 33 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&clk48mhz>, <&clk24mhz>;
+		clock-names = "sspclk", "apb_pclk";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		num-cs = <1>;
+		status = "okay";
+
+		/* W25Q32 SPI NOR flash at chip-select 0 */
+		w25q32: flash@0 {
+			compatible = "winbond,w25q32", "jedec,spi-nor";
+			reg = <0>;
+			spi-max-frequency = <50000000>;
+			spi-tx-bus-width = <1>;
+			spi-rx-bus-width = <1>;
+			status = "okay";
+
+			/* MTD partitions */
+			partitions {
+				compatible = "fixed-partitions";
+				#address-cells = <1>;
+				#size-cells = <1>;
+
+				partition@0 {
+					label = "bootloader";
+					reg = <0x000000 0x040000>; /* 256 KiB */
+					read-only;
+				};
+
+				partition@40000 {
+					label = "env";
+					reg = <0x040000 0x010000>; /* 64 KiB */
+				};
+
+				partition@50000 {
+					label = "kernel";
+					reg = <0x050000 0x200000>; /* 2 MiB */
+				};
+
+				partition@250000 {
+					label = "rootfs";
+					reg = <0x250000 0x1b0000>; /* rest */
+				};
+			};
+		};
+	};
+
+	/* ----------------------------------------------------------------
+	 * UART 0 — ARM PL011
+	 * Primary console UART
+	 * ---------------------------------------------------------------- */
+	uart0: serial@9000000 {
+		compatible = "arm,pl011", "arm,primecell";
+		reg = <0x00 0x9000000 0x00 0x1000>;
+		interrupts = <GIC_SPI 1 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&clk24mhz>, <&clk24mhz>;
+		clock-names = "uartclk", "apb_pclk";
+		/* RTS/CTS hardware flow control */
+		cts-gpios = <&gpio0 0 GPIO_ACTIVE_LOW>;
+		rts-gpios = <&gpio0 1 GPIO_ACTIVE_LOW>;
+		status = "okay";
+	};
+
+	/* ----------------------------------------------------------------
+	 * USB Device Controller
+	 * USB 2.0 EHCI / USB 3.0 xHCI for gadget mode
+	 * ---------------------------------------------------------------- */
+	usb_phy: usb-phy@9060000 {
+		compatible = "usb-nop-xceiv";
+		#phy-cells = <0>;
+	};
+
+	usb0: usb@9060000 {
+		compatible = "generic-ehci";
+		reg = <0x00 0x9060000 0x00 0x1000>;
+		interrupts = <GIC_SPI 34 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&clk48mhz>;
+		clock-names = "usbclk";
+		phys = <&usb_phy>;
+		phy-names = "usb";
+		dr_mode = "peripheral";  /* Gadget / device mode */
+		status = "okay";
+	};
+
+	/* ----------------------------------------------------------------
+	 * GPIO controller (PL061)
+	 * Used for sensor IRQ lines
+	 * ---------------------------------------------------------------- */
+	gpio0: gpio@9030000 {
+		compatible = "arm,pl061", "arm,primecell";
+		reg = <0x00 0x9030000 0x00 0x1000>;
+		interrupts = <GIC_SPI 35 IRQ_TYPE_LEVEL_HIGH>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		interrupt-controller;
+		#interrupt-cells = <2>;
+		clocks = <&clk24mhz>;
+		clock-names = "apb_pclk";
+		status = "okay";
+	};
+
+	/* ----------------------------------------------------------------
+	 * PSCI — Power State Coordination Interface
+	 * Needed for CPU hotplug and suspend/resume
+	 * ---------------------------------------------------------------- */
+	psci {
+		compatible = "arm,psci-1.0";
+		method = "hvc";
+	};
+};
+
+/* ----------------------------------------------------------------
+ * GIC v3 interrupt controller
+ * ---------------------------------------------------------------- */
+&gic {
+	compatible = "arm,gic-v3";
+	interrupts = <GIC_PPI 9 IRQ_TYPE_LEVEL_HIGH>;
+};

@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * QEMU ARM64 virt board custom device tree overlay
+ * Adds simulated BSP peripheral nodes for driver development.
+ *
+ * Compile:  dtc -I dts -O dtb -o qemu-bsp.dtb qemu-bsp.dts
+ * Load:     Use -dtb flag with QEMU or load via U-Boot FIT image
+ */
+
+/dts-v1/;
+/plugin/;
+
+/ {
+    compatible = "linux,dummy-virt";
+
+    /* ─────────────────────────────────────────────────
+     * I2C bus node (simulated ARM versatile I2C)
+     * ───────────────────────────────────────────────── */
+    fragment@0 {
+        target-path = "/";
+        __overlay__ {
+            bsp_i2c: i2c@9000000 {
+                compatible      = "arm,versatile-i2c";
+                reg             = <0x0 0x09000000 0x0 0x1000>;
+                interrupts      = <0 100 4>;
+                clocks          = <&clk24mhz>;
+                clock-frequency = <100000>;  /* 100kHz standard mode */
+                #address-cells  = <1>;
+                #size-cells     = <0>;
+                status          = "okay";
+
+                pinctrl-names   = "default";
+                /* pinctrl-0    = <&i2c0_pins>; omitted on virt */
+
+                /* BME280 environmental sensor at address 0x76 */
+                bme280: bme280@76 {
+                    compatible  = "bosch,bme280";
+                    reg         = <0x76>;
+                    status      = "okay";
+                };
+            };
+        };
+    };
+
+    /* ─────────────────────────────────────────────────
+     * SPI bus node (PL022 SSP controller)
+     * ───────────────────────────────────────────────── */
+    fragment@1 {
+        target-path = "/";
+        __overlay__ {
+            bsp_spi: spi@a000000 {
+                compatible      = "arm,pl022", "arm,primecell";
+                arm,primecell-periphid = <0x00041022>;
+                reg             = <0x0 0x0a000000 0x0 0x1000>;
+                interrupts      = <0 101 4>;
+                clocks          = <&clk24mhz>, <&apb_pclk>;
+                clock-names     = "sspclk", "apb_pclk";
+                #address-cells  = <1>;
+                #size-cells     = <0>;
+                status          = "okay";
+
+                /* W25Q32 NOR flash at chip-select 0 */
+                w25q32: flash@0 {
+                    compatible      = "winbond,w25q32", "jedec,spi-nor";
+                    reg             = <0>;
+                    spi-max-frequency = <50000000>;  /* 50 MHz */
+                    spi-tx-bus-width  = <1>;
+                    spi-rx-bus-width  = <1>;
+                    status          = "okay";
+
+                    partitions {
+                        compatible  = "fixed-partitions";
+                        #address-cells = <1>;
+                        #size-cells    = <1>;
+
+                        partition@0 {
+                            label   = "bootloader";
+                            reg     = <0x000000 0x040000>;
+                            read-only;
+                        };
+                        partition@40000 {
+                            label   = "env";
+                            reg     = <0x040000 0x010000>;
+                        };
+                        partition@50000 {
+                            label   = "filesystem";
+                            reg     = <0x050000 0x3b0000>;
+                        };
+                    };
+                };
+            };
+        };
+    };
+
+    /* ─────────────────────────────────────────────────
+     * UART node — ARM PL011
+     * ───────────────────────────────────────────────── */
+    fragment@2 {
+        target-path = "/";
+        __overlay__ {
+            bsp_uart: uart@b000000 {
+                compatible      = "arm,pl011", "arm,primecell";
+                reg             = <0x0 0x0b000000 0x0 0x1000>;
+                interrupts      = <0 102 4>;
+                clocks          = <&clk24mhz>, <&apb_pclk>;
+                clock-names     = "uartclk", "apb_pclk";
+                current-speed   = <115200>;
+                status          = "okay";
+
+                /* RTS/CTS flow control pins */
+                /* pinctrl-names = "default"; */
+                /* pinctrl-0    = <&uart0_pins>; */
+            };
+        };
+    };
+
+    /* ─────────────────────────────────────────────────
+     * USB device controller (DesignWare USB 2.0 OTG)
+     * ───────────────────────────────────────────────── */
+    fragment@3 {
+        target-path = "/";
+        __overlay__ {
+            bsp_usb: usb@c000000 {
+                compatible      = "snps,dwc2";
+                reg             = <0x0 0x0c000000 0x0 0x10000>;
+                interrupts      = <0 103 4>;
+                clocks          = <&clk24mhz>;
+                clock-names     = "otg";
+                dr_mode         = "peripheral";
+                g-np-tx-fifo-size  = <16>;
+                g-rx-fifo-size     = <275>;
+                g-tx-fifo-size     = <256 128 128 64 64 32 32>;
+                status          = "okay";
+            };
+        };
+    };
+
+    /* ─────────────────────────────────────────────────
+     * Fixed clock nodes (referenced above)
+     * ───────────────────────────────────────────────── */
+    fragment@4 {
+        target-path = "/";
+        __overlay__ {
+            clk24mhz: clk24mhz {
+                compatible      = "fixed-clock";
+                #clock-cells    = <0>;
+                clock-frequency = <24000000>;
+                clock-output-names = "clk24mhz";
+            };
+        };
+    };
+};
